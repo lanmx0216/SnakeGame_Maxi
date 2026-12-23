@@ -1,0 +1,803 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Snake</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: "Microsoft JhengHei", "PingFang TC", sans-serif;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #0a0a12;
+      color: #f5f5f5;
+      user-select: none;
+    }
+    #wrap {
+      position: relative;
+      max-width: 100vw;
+    }
+    canvas {
+      display: block;
+      width: min(600px, 100vw);
+      height: auto;
+      image-rendering: pixelated;
+      border: 2px solid #34344a;
+      box-sizing: border-box;
+      touch-action: none;
+    }
+    #adminOverlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.82);
+    }
+    #adminPanel {
+      width: 88%;
+      max-height: 90%;
+      overflow-y: auto;
+      padding: 14px;
+      box-sizing: border-box;
+      background: #1c1c26;
+      border: 2px solid #ffcd37;
+      border-radius: 10px;
+    }
+    #adminPanel h2 {
+      margin: 0 0 10px;
+      color: #ffcd37;
+      text-align: center;
+    }
+    .adminRow {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+      align-items: center;
+      min-height: 32px;
+    }
+    .adminRow button,
+    #closeAdmin,
+    #touchControls button {
+      border: 0;
+      border-radius: 6px;
+      background: #5591ff;
+      color: white;
+      font: inherit;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .adminRow button {
+      min-width: 64px;
+      padding: 5px 8px;
+    }
+    #closeAdmin {
+      width: 100%;
+      margin-top: 10px;
+      padding: 8px;
+      background: #00964b;
+    }
+    #touchControls {
+      display: none;
+      grid-template-columns: repeat(3, 48px);
+      grid-template-rows: repeat(2, 48px);
+      justify-content: center;
+      gap: 4px;
+      margin-top: 8px;
+    }
+    #touchControls button {
+      font-size: 20px;
+      background: #34344a;
+    }
+    #touchUp { grid-column: 2; grid-row: 1; }
+    #touchLeft { grid-column: 1; grid-row: 2; }
+    #touchDown { grid-column: 2; grid-row: 2; }
+    #touchRight { grid-column: 3; grid-row: 2; }
+    @media (pointer: coarse) {
+      #touchControls { display: grid; }
+    }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <canvas id="game" width="600" height="500" aria-label="Snake game"></canvas>
+    <div id="adminOverlay">
+      <div id="adminPanel">
+        <h2>Snake 管理選單</h2>
+        <div id="adminRows"></div>
+        <button id="closeAdmin">關閉</button>
+      </div>
+    </div>
+  </div>
+  <div id="touchControls" aria-label="Touch controls">
+    <button id="touchUp">▲</button>
+    <button id="touchLeft">◀</button>
+    <button id="touchDown">▼</button>
+    <button id="touchRight">▶</button>
+  </div>
+
+  <script>
+    "use strict";
+
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const adminOverlay = document.getElementById("adminOverlay");
+    const adminRows = document.getElementById("adminRows");
+
+    const WIDTH = 600;
+    const HEIGHT = 500;
+    const PLAY_HEIGHT = 400;
+    const BLOCK_SIZE = 20;
+    const DIFFICULTIES = ["慢速", "普通", "快速"];
+    const DIFFICULTY_SPEEDS = [8, 13, 18];
+    const OBSTACLE_CHOICES = [0, 4, 8, 12, 16];
+    const ADMIN_PASSCODE = "12345678";
+
+    const COLORS = {
+      BLACK: "#121218",
+      PANEL: "#1c1c26",
+      WHITE: "#f5f5f5",
+      GREEN: "#00dc64",
+      DARK_GREEN: "#009646",
+      RED: "#e64646",
+      GOLD: "#ffcd37",
+      BLUE: "#5591ff",
+      LIGHT_BLUE: "#91d7ff",
+      GRAY: "#646473"
+    };
+
+    const settings = {
+      difficulty: 1,
+      obstacles: 8,
+      wrap_walls: false,
+      bonus_food: true,
+      starting_score: 0
+    };
+    const adminSettings = {
+      invincible: false,
+      reverse_controls: false,
+      fps: null,
+      score_multiplier: 1,
+      bonus_at_start: false,
+      bonus_spawn_mode: "fixed",
+      bonus_every: 3,
+      bonus_range_min: 2,
+      bonus_range_max: 5
+    };
+
+    let highScore = loadHighScore();
+    let mode = "menu";
+    let selected = 0;
+    let snake = [];
+    let direction = { x: BLOCK_SIZE, y: 0 };
+    let obstacles = new Set();
+    let food = null;
+    let goldenFood = null;
+    let goldenTimeLeft = 0;
+    let score = 0;
+    let eaten = 0;
+    let nextBonusAt = 3;
+    let paused = false;
+    let gameOver = false;
+    let spawnStartedAt = 0;
+    let hasEatenFood = false;
+    let accumulator = 0;
+    let lastTime = performance.now();
+    let mPressedAt = null;
+
+    function loadHighScore() {
+      try {
+        const value = Number(localStorage.getItem("snake_high_score"));
+        return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+      } catch (_) {
+        return 0;
+      }
+    }
+
+    function saveHighScore(value) {
+      try {
+        localStorage.setItem("snake_high_score", String(value));
+      } catch (_) {}
+    }
+
+    function key(value) {
+      return `${value.x},${value.y}`;
+    }
+
+    function randomChoice(array) {
+      return array[Math.floor(Math.random() * array.length)];
+    }
+
+    function spawnFreePosition(occupied = []) {
+      const blocked = new Set();
+      snake.forEach(pos => blocked.add(key(pos)));
+      obstacles.forEach(pos => blocked.add(pos));
+      occupied.forEach(pos => {
+        if (pos) blocked.add(key(pos));
+      });
+      const free = [];
+      for (let x = 0; x < WIDTH; x += BLOCK_SIZE) {
+        for (let y = 0; y < PLAY_HEIGHT; y += BLOCK_SIZE) {
+          if (!blocked.has(`${x},${y}`)) free.push({ x, y });
+        }
+      }
+      return free.length ? randomChoice(free) : null;
+    }
+
+    function createObstacles(count) {
+      obstacles = new Set();
+      for (let i = 0; i < count; i++) {
+        const pos = spawnFreePosition();
+        if (!pos) break;
+        obstacles.add(key(pos));
+      }
+    }
+
+    function chooseBonusInterval() {
+      if (adminSettings.bonus_spawn_mode === "random") {
+        return (
+          Math.floor(
+            Math.random() *
+              (adminSettings.bonus_range_max -
+                adminSettings.bonus_range_min +
+                1)
+          ) + adminSettings.bonus_range_min
+        );
+      }
+      return adminSettings.bonus_every;
+    }
+
+    function protectionRemaining(now = performance.now()) {
+      if (hasEatenFood) return 0;
+      return Math.max(0, Math.ceil((5000 - (now - spawnStartedAt)) / 1000));
+    }
+
+    function resetGame() {
+      snake = [{ x: WIDTH / 2, y: PLAY_HEIGHT / 2 }];
+      direction = { x: BLOCK_SIZE, y: 0 };
+      obstacles = new Set();
+      createObstacles(settings.obstacles);
+      food = spawnFreePosition();
+      goldenFood = null;
+      score = settings.starting_score;
+      eaten = 0;
+      nextBonusAt = chooseBonusInterval();
+      goldenTimeLeft = 0;
+      spawnStartedAt = performance.now();
+      hasEatenFood = false;
+      paused = false;
+      gameOver = false;
+      if (adminSettings.bonus_at_start) {
+        goldenFood = spawnFreePosition([food]);
+        goldenTimeLeft = goldenFood ? 10000 : 0;
+      }
+      mode = "game";
+    }
+
+    function directionFromKey(code, reverse = false) {
+      const directions = {
+        ArrowUp: { x: 0, y: -BLOCK_SIZE },
+        KeyW: { x: 0, y: -BLOCK_SIZE },
+        ArrowDown: { x: 0, y: BLOCK_SIZE },
+        KeyS: { x: 0, y: BLOCK_SIZE },
+        ArrowLeft: { x: -BLOCK_SIZE, y: 0 },
+        KeyA: { x: -BLOCK_SIZE, y: 0 },
+        ArrowRight: { x: BLOCK_SIZE, y: 0 },
+        KeyD: { x: BLOCK_SIZE, y: 0 },
+        Space: { x: BLOCK_SIZE, y: 0 }
+      };
+      let requested = directions[code];
+      if (!requested) return direction;
+      if (
+        requested.x === -direction.x &&
+        requested.y === -direction.y
+      ) {
+        return direction;
+      }
+      if (reverse) requested = { x: -requested.x, y: -requested.y };
+      return requested;
+    }
+
+    function adjustSetting(index, change) {
+      if (index === 0) {
+        settings.difficulty =
+          (settings.difficulty + change + DIFFICULTIES.length) %
+          DIFFICULTIES.length;
+      } else if (index === 1) {
+        const current = OBSTACLE_CHOICES.indexOf(settings.obstacles);
+        settings.obstacles =
+          OBSTACLE_CHOICES[
+            (current + change + OBSTACLE_CHOICES.length) %
+              OBSTACLE_CHOICES.length
+          ];
+        if (settings.obstacles === 0) settings.wrap_walls = false;
+      } else if (index === 2) {
+        settings.wrap_walls =
+          settings.obstacles > 0 ? !settings.wrap_walls : false;
+      } else if (index === 3) {
+        settings.bonus_food = !settings.bonus_food;
+      }
+    }
+
+    function openAdmin() {
+      const value = prompt("請輸入管理密碼");
+      if (value === null) return;
+      if (value !== ADMIN_PASSCODE) {
+        alert("密碼錯誤");
+        return;
+      }
+      renderAdmin();
+      adminOverlay.style.display = "flex";
+    }
+
+    function numericPrompt(label, current, minimum, maximum) {
+      const value = prompt(`${label}（${minimum}–${maximum}）`, String(current));
+      if (value === null || value.trim() === "") return null;
+      const number = Number(value);
+      if (!Number.isInteger(number) || number < minimum || number > maximum) {
+        alert("數值超出範圍");
+        return null;
+      }
+      return number;
+    }
+
+    function setAdminNumeric(index, value) {
+      if (index === 2) adminSettings.fps = value || null;
+      if (index === 3) adminSettings.score_multiplier = value;
+      if (index === 4) settings.starting_score = value;
+      if (index === 6) adminSettings.bonus_every = value;
+      if (index === 7) {
+        adminSettings.bonus_range_min = value;
+        adminSettings.bonus_range_max = Math.max(
+          value,
+          adminSettings.bonus_range_max
+        );
+      }
+      if (index === 8) {
+        adminSettings.bonus_range_max = value;
+        adminSettings.bonus_range_min = Math.min(
+          value,
+          adminSettings.bonus_range_min
+        );
+      }
+      if (index === 10 && mode === "game") score = value;
+    }
+
+    function renderAdmin() {
+      const rows = [
+        ["無敵模式", adminSettings.invincible ? "開啟" : "關閉", () => adminSettings.invincible = !adminSettings.invincible],
+        ["反向操作", adminSettings.reverse_controls ? "開啟" : "關閉", () => adminSettings.reverse_controls = !adminSettings.reverse_controls],
+        ["FPS（0=自動）", adminSettings.fps || "自動", () => {
+          const value = numericPrompt("FPS", adminSettings.fps || 0, 0, 120);
+          if (value !== null) setAdminNumeric(2, value);
+        }],
+        ["得分倍率", `${adminSettings.score_multiplier} 倍`, () => {
+          const value = numericPrompt("得分倍率", adminSettings.score_multiplier, 1, 100);
+          if (value !== null) setAdminNumeric(3, value);
+        }],
+        ["起始分數", String(settings.starting_score), () => {
+          const value = numericPrompt("起始分數", settings.starting_score, 0, 999999999);
+          if (value !== null) setAdminNumeric(4, value);
+        }],
+        ["金色食物間隔模式", adminSettings.bonus_spawn_mode === "random" ? "隨機" : "固定", () => {
+          adminSettings.bonus_spawn_mode =
+            adminSettings.bonus_spawn_mode === "fixed" ? "random" : "fixed";
+          if (mode === "game") nextBonusAt = eaten + chooseBonusInterval();
+        }],
+        ["固定間隔（普通食物數）", String(adminSettings.bonus_every), () => {
+          const value = numericPrompt("固定間隔", adminSettings.bonus_every, 1, 100);
+          if (value !== null) setAdminNumeric(6, value);
+        }],
+        ["隨機間隔下限", String(adminSettings.bonus_range_min), () => {
+          const value = numericPrompt("隨機間隔下限", adminSettings.bonus_range_min, 1, 100);
+          if (value !== null) setAdminNumeric(7, value);
+        }],
+        ["隨機間隔上限", String(adminSettings.bonus_range_max), () => {
+          const value = numericPrompt("隨機間隔上限", adminSettings.bonus_range_max, 1, 100);
+          if (value !== null) setAdminNumeric(8, value);
+        }],
+        ["下局開始送金色食物", adminSettings.bonus_at_start ? "開啟" : "關閉", () => {
+          adminSettings.bonus_at_start = !adminSettings.bonus_at_start;
+        }]
+      ];
+      if (mode === "game") {
+        rows.push(["修改本局分數", String(score), () => {
+          const value = numericPrompt("本局分數", score, 0, 999999999);
+          if (value !== null) setAdminNumeric(10, value);
+        }]);
+        rows.push(["立即生成金色食物", "執行", () => {
+          goldenFood = spawnFreePosition([food]);
+          goldenTimeLeft = goldenFood ? 10000 : 0;
+        }]);
+      }
+      adminRows.innerHTML = "";
+      rows.forEach(([label, value, action]) => {
+        const row = document.createElement("div");
+        row.className = "adminRow";
+        const text = document.createElement("span");
+        text.textContent = `${label}: ${value}`;
+        const button = document.createElement("button");
+        button.textContent = "修改";
+        button.addEventListener("click", () => {
+          action();
+          renderAdmin();
+        });
+        row.append(text, button);
+        adminRows.appendChild(row);
+      });
+    }
+
+    document.getElementById("closeAdmin").addEventListener("click", () => {
+      adminOverlay.style.display = "none";
+    });
+
+    function updateGame(delta) {
+      if (paused || gameOver) return;
+      const protection = protectionRemaining(performance.now()) > 0;
+      const head = snake[0];
+      let newHead = {
+        x: head.x + direction.x,
+        y: head.y + direction.y
+      };
+      let hitWall =
+        newHead.x < 0 ||
+        newHead.x >= WIDTH ||
+        newHead.y < 0 ||
+        newHead.y >= PLAY_HEIGHT;
+      if (settings.wrap_walls || adminSettings.invincible || protection) {
+        newHead = {
+          x: (newHead.x + WIDTH) % WIDTH,
+          y: (newHead.y + PLAY_HEIGHT) % PLAY_HEIGHT
+        };
+        hitWall = false;
+      }
+      const hitSelf = snake.some(pos => pos.x === newHead.x && pos.y === newHead.y);
+      const hitObstacle = obstacles.has(key(newHead));
+      if (
+        (hitWall || hitSelf || hitObstacle) &&
+        !adminSettings.invincible &&
+        !protection
+      ) {
+        gameOver = true;
+        if (score > highScore) {
+          highScore = score;
+          saveHighScore(highScore);
+        }
+        return;
+      }
+
+      snake.unshift(newHead);
+      if (goldenFood && newHead.x === goldenFood.x && newHead.y === goldenFood.y) {
+        score += 50 * adminSettings.score_multiplier;
+        hasEatenFood = true;
+        goldenFood = null;
+        goldenTimeLeft = 0;
+      } else if (food && newHead.x === food.x && newHead.y === food.y) {
+        score += 10 * adminSettings.score_multiplier;
+        eaten += 1;
+        hasEatenFood = true;
+        food = spawnFreePosition();
+      } else {
+        snake.pop();
+      }
+
+      if (
+        settings.bonus_food &&
+        eaten >= nextBonusAt &&
+        goldenFood === null
+      ) {
+        goldenFood = spawnFreePosition([food]);
+        nextBonusAt = eaten + chooseBonusInterval();
+        goldenTimeLeft = 10000;
+      }
+
+      if (goldenFood) {
+        goldenTimeLeft -= delta;
+        if (goldenTimeLeft <= 0) goldenFood = null;
+      }
+      if (score > highScore) {
+        highScore = score;
+        saveHighScore(highScore);
+      }
+    }
+
+    function drawMenu() {
+      ctx.fillStyle = COLORS.BLACK;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      ctx.textAlign = "center";
+      ctx.fillStyle = COLORS.GREEN;
+      ctx.font = "34px Microsoft JhengHei";
+      ctx.fillText("Snake", WIDTH / 2, 52);
+      ctx.fillStyle = COLORS.WHITE;
+      ctx.font = "22px Microsoft JhengHei";
+      ctx.fillText("開始遊戲前調整設定", WIDTH / 2, 88);
+
+      const labels = [
+        ["難度", DIFFICULTIES[settings.difficulty]],
+        ["障礙物數量", String(settings.obstacles)],
+        [
+          "穿越牆壁",
+          settings.obstacles === 0
+            ? "需有障礙物"
+            : settings.wrap_walls ? "開啟" : "關閉"
+        ],
+        ["金色獎勵食物", settings.bonus_food ? "開啟" : "關閉"]
+      ];
+      labels.forEach(([label, value], index) => {
+        ctx.fillStyle =
+          index === 2 && settings.obstacles === 0
+            ? COLORS.GRAY
+            : index === selected
+              ? COLORS.GOLD
+              : COLORS.WHITE;
+        ctx.fillText(
+          `${index === selected ? "▶ " : "  "}${label}: ${value}`,
+          WIDTH / 2,
+          150 + index * 40
+        );
+      });
+      ctx.fillStyle = COLORS.DARK_GREEN;
+      ctx.fillRect(WIDTH / 2 - 100, 350, 200, 40);
+      ctx.fillStyle = COLORS.WHITE;
+      ctx.font = "22px Microsoft JhengHei";
+      ctx.fillText("開始遊戲", WIDTH / 2, 377);
+      ctx.fillStyle = COLORS.BLUE;
+      ctx.fillText("方向鍵/滑鼠調整  Enter 開始  Esc 離開", WIDTH / 2, 420);
+    }
+
+    function drawGame() {
+      ctx.fillStyle = COLORS.BLACK;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      ctx.fillStyle = COLORS.PANEL;
+      ctx.fillRect(0, PLAY_HEIGHT, WIDTH, HEIGHT - PLAY_HEIGHT);
+
+      obstacles.forEach(pos => {
+        const [x, y] = pos.split(",").map(Number);
+        ctx.fillStyle = COLORS.GRAY;
+        ctx.fillRect(x, y, BLOCK_SIZE - 1, BLOCK_SIZE - 1);
+      });
+      if (food) {
+        ctx.fillStyle = COLORS.RED;
+        ctx.fillRect(food.x, food.y, BLOCK_SIZE - 1, BLOCK_SIZE - 1);
+      }
+      if (goldenFood) {
+        const pulse = (Math.floor(performance.now() / 250) % 2) * 2;
+        const cx = goldenFood.x + BLOCK_SIZE / 2;
+        const cy = goldenFood.y + BLOCK_SIZE / 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, BLOCK_SIZE / 2 + pulse, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS.GOLD;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx, cy, BLOCK_SIZE / 2 - 1, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffdc";
+        ctx.fill();
+      }
+
+      const protection = protectionRemaining(performance.now()) > 0;
+      snake.forEach((segment, index) => {
+        ctx.fillStyle = index === 0 ? COLORS.GREEN : COLORS.DARK_GREEN;
+        ctx.fillRect(
+          segment.x,
+          segment.y,
+          BLOCK_SIZE - 1,
+          BLOCK_SIZE - 1
+        );
+        if (protection) {
+          ctx.strokeStyle = COLORS.LIGHT_BLUE;
+          ctx.lineWidth = 2;
+          ctx.strokeRect(segment.x - 2, segment.y - 2, BLOCK_SIZE + 3, BLOCK_SIZE + 3);
+        }
+      });
+      if (protection) {
+        ctx.fillStyle = COLORS.LIGHT_BLUE;
+        ctx.font = "34px Microsoft JhengHei";
+        ctx.textAlign = "center";
+        ctx.fillText(
+          String(protectionRemaining(performance.now())),
+          snake[0].x + BLOCK_SIZE / 2,
+          Math.max(18, snake[0].y - 20)
+        );
+      }
+
+      const level = Math.min(10, 1 + Math.floor(score / 100));
+      const speed = Math.min(
+        24,
+        DIFFICULTY_SPEEDS[settings.difficulty] + level - 1
+      );
+      const fps = adminSettings.fps || speed;
+      ctx.textAlign = "left";
+      ctx.fillStyle = COLORS.WHITE;
+      ctx.font = "22px Microsoft JhengHei";
+      ctx.fillText(
+        `分數: ${score}  最佳: ${highScore}  等級: ${level}  FPS: ${fps}`,
+        10,
+        PLAY_HEIGHT + 31
+      );
+      if (
+        adminSettings.invincible ||
+        adminSettings.reverse_controls ||
+        adminSettings.fps !== null ||
+        adminSettings.score_multiplier > 1
+      ) {
+        ctx.fillStyle = COLORS.GOLD;
+        ctx.fillText(
+          `無敵:${adminSettings.invincible ? "開" : "關"}  反向:${adminSettings.reverse_controls ? "開" : "關"}  倍率:${adminSettings.score_multiplier}x`,
+          300,
+          PLAY_HEIGHT + 31
+        );
+      }
+      ctx.fillStyle = COLORS.BLUE;
+      ctx.fillText(
+        "方向鍵/WASD 移動  P 暫停  Esc 設定",
+        10,
+        PLAY_HEIGHT + 56
+      );
+      if (settings.bonus_food || goldenFood) {
+        ctx.fillStyle = COLORS.GOLD;
+        const status = goldenFood
+          ? `金色食物出現了！吃到 +50 分，剩 ${Math.max(1, Math.ceil(goldenTimeLeft / 1000))} 秒`
+          : "金色食物：等待生成";
+        ctx.fillText(status, 10, PLAY_HEIGHT + 80);
+      }
+      if (paused) {
+        ctx.textAlign = "center";
+        ctx.fillStyle = COLORS.GOLD;
+        ctx.font = "34px Microsoft JhengHei";
+        ctx.fillText("暫停中", WIDTH / 2, PLAY_HEIGHT / 2);
+      }
+      if (gameOver) {
+        ctx.textAlign = "center";
+        ctx.fillStyle = COLORS.RED;
+        ctx.font = "34px Microsoft JhengHei";
+        ctx.fillText("遊戲結束", WIDTH / 2, PLAY_HEIGHT / 2 - 20);
+        ctx.fillStyle = COLORS.WHITE;
+        ctx.font = "22px Microsoft JhengHei";
+        ctx.fillText("按 R 回設定或按 Q 離開", WIDTH / 2, PLAY_HEIGHT / 2 + 25);
+      }
+    }
+
+    function gameLoop(now) {
+      const delta = Math.min(100, now - lastTime);
+      lastTime = now;
+      if (mode === "game") {
+        const level = Math.min(10, 1 + Math.floor(score / 100));
+        const speed = Math.min(
+          24,
+          DIFFICULTY_SPEEDS[settings.difficulty] + level - 1
+        );
+        const fps = adminSettings.fps || speed;
+        accumulator += delta;
+        const step = 1000 / fps;
+        while (accumulator >= step) {
+          updateGame(step);
+          accumulator -= step;
+        }
+        drawGame();
+      } else {
+        drawMenu();
+      }
+      requestAnimationFrame(gameLoop);
+    }
+
+    function isAdminCombo(code) {
+      if (code === "KeyM") {
+        mPressedAt = performance.now();
+        return false;
+      }
+      if (code === "KeyX") {
+        const triggered =
+          mPressedAt !== null &&
+          0 <= performance.now() - mPressedAt &&
+          performance.now() - mPressedAt <= 200;
+        mPressedAt = null;
+        if (triggered) openAdmin();
+        return triggered;
+      }
+      mPressedAt = null;
+      return false;
+    }
+
+    window.addEventListener("keydown", event => {
+      if (event.code === "KeyM" || event.code === "KeyX") {
+        isAdminCombo(event.code);
+        event.preventDefault();
+        return;
+      }
+      if (adminOverlay.style.display === "flex") {
+        if (event.code === "Escape") adminOverlay.style.display = "none";
+        return;
+      }
+
+      if (mode === "menu") {
+        if (event.code === "Escape" || event.code === "KeyQ") {
+          return;
+        }
+        if (event.code === "ArrowUp" || event.code === "KeyW") {
+          selected = (selected - 1 + 4) % 4;
+        } else if (event.code === "ArrowDown" || event.code === "KeyS") {
+          selected = (selected + 1) % 4;
+        } else if (event.code === "ArrowLeft" || event.code === "KeyA") {
+          adjustSetting(selected, -1);
+        } else if (event.code === "ArrowRight" || event.code === "KeyD" ||
+                   event.code === "Space") {
+          adjustSetting(selected, 1);
+        } else if (event.code === "Enter") {
+          resetGame();
+        }
+        event.preventDefault();
+        return;
+      }
+
+      if (event.code === "KeyQ") {
+        mode = "menu";
+        event.preventDefault();
+        return;
+      }
+      if (gameOver) {
+        if (event.code === "KeyR") mode = "menu";
+        if (event.code === "Escape") mode = "menu";
+        event.preventDefault();
+        return;
+      }
+      if (event.code === "KeyP") {
+        paused = !paused;
+        if (!paused) {
+          spawnStartedAt = performance.now();
+          hasEatenFood = false;
+        }
+        event.preventDefault();
+      } else if (event.code === "Escape") {
+        mode = "menu";
+        event.preventDefault();
+      } else if (!paused) {
+        direction = directionFromKey(
+          event.code,
+          adminSettings.reverse_controls
+        );
+      }
+    });
+
+    canvas.addEventListener("mousemove", event => {
+      if (mode !== "menu") return;
+      const rect = canvas.getBoundingClientRect();
+      const y = (event.clientY - rect.top) * HEIGHT / rect.height;
+      for (let index = 0; index < 4; index++) {
+        if (Math.abs(y - (150 + index * 40)) <= 20) selected = index;
+      }
+    });
+
+    canvas.addEventListener("click", event => {
+      const rect = canvas.getBoundingClientRect();
+      const x = (event.clientX - rect.left) * WIDTH / rect.width;
+      const y = (event.clientY - rect.top) * HEIGHT / rect.height;
+      if (mode === "menu") {
+        for (let index = 0; index < 4; index++) {
+          if (Math.abs(y - (150 + index * 40)) <= 20) {
+            selected = index;
+            adjustSetting(index, x >= WIDTH / 2 ? 1 : -1);
+          }
+        }
+        if (350 <= y && y <= 390) resetGame();
+      }
+    });
+
+    function touchDirection(code) {
+      if (mode === "game" && !paused && !gameOver) {
+        direction = directionFromKey(code, adminSettings.reverse_controls);
+      }
+    }
+    document.getElementById("touchUp").addEventListener("pointerdown", () => touchDirection("ArrowUp"));
+    document.getElementById("touchLeft").addEventListener("pointerdown", () => touchDirection("ArrowLeft"));
+    document.getElementById("touchDown").addEventListener("pointerdown", () => touchDirection("ArrowDown"));
+    document.getElementById("touchRight").addEventListener("pointerdown", () => touchDirection("ArrowRight"));
+
+    requestAnimationFrame(gameLoop);
+  </script>
+</body>
+</html>
