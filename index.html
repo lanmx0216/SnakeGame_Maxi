@@ -94,12 +94,19 @@
       font-size: 20px;
       background: #34344a;
     }
+    #touchControls button:active,
+    #touchControls button.active {
+      background: #5591ff;
+      transform: scale(0.96);
+    }
     #touchUp { grid-column: 2; grid-row: 1; }
     #touchLeft { grid-column: 1; grid-row: 2; }
     #touchDown { grid-column: 2; grid-row: 2; }
     #touchRight { grid-column: 3; grid-row: 2; }
+    #touchControls.phone-mode { display: grid; }
+    #touchControls.computer-mode { display: none; }
     @media (pointer: coarse) {
-      #touchControls { display: grid; }
+      #touchControls:not(.computer-mode):not(.phone-mode) { display: grid; }
     }
   </style>
 </head>
@@ -156,7 +163,8 @@
       obstacles: 8,
       wrap_walls: false,
       bonus_food: true,
-      starting_score: 0
+      starting_score: 0,
+      control_mode: loadControlMode()
     };
     const adminSettings = {
       invincible: false,
@@ -189,6 +197,26 @@
     let accumulator = 0;
     let lastTime = performance.now();
     let mPressedAt = null;
+
+    function loadControlMode() {
+      try {
+        const saved = localStorage.getItem("snake_control_mode");
+        if (saved === "phone" || saved === "computer") return saved;
+      } catch (_) {}
+      return window.matchMedia("(pointer: coarse)").matches ? "phone" : "computer";
+    }
+
+    function saveControlMode(modeName) {
+      try {
+        localStorage.setItem("snake_control_mode", modeName);
+      } catch (_) {}
+    }
+
+    function applyControlMode() {
+      const controls = document.getElementById("touchControls");
+      controls.classList.remove("phone-mode", "computer-mode");
+      controls.classList.add(`${settings.control_mode}-mode`);
+    }
 
     function loadHighScore() {
       try {
@@ -321,6 +349,11 @@
           settings.obstacles > 0 ? !settings.wrap_walls : false;
       } else if (index === 3) {
         settings.bonus_food = !settings.bonus_food;
+      } else if (index === 4) {
+        settings.control_mode =
+          settings.control_mode === "phone" ? "computer" : "phone";
+        saveControlMode(settings.control_mode);
+        applyControlMode();
       }
     }
 
@@ -526,7 +559,8 @@
             ? "需有障礙物"
             : settings.wrap_walls ? "開啟" : "關閉"
         ],
-        ["金色獎勵食物", settings.bonus_food ? "開啟" : "關閉"]
+        ["金色獎勵食物", settings.bonus_food ? "開啟" : "關閉"],
+        ["操作裝置", settings.control_mode === "phone" ? "手機" : "電腦"]
       ];
       labels.forEach(([label, value], index) => {
         ctx.fillStyle =
@@ -719,9 +753,9 @@
           return;
         }
         if (event.code === "ArrowUp" || event.code === "KeyW") {
-          selected = (selected - 1 + 4) % 4;
+          selected = (selected - 1 + 5) % 5;
         } else if (event.code === "ArrowDown" || event.code === "KeyS") {
-          selected = (selected + 1) % 4;
+          selected = (selected + 1) % 5;
         } else if (event.code === "ArrowLeft" || event.code === "KeyA") {
           adjustSetting(selected, -1);
         } else if (event.code === "ArrowRight" || event.code === "KeyD" ||
@@ -767,7 +801,7 @@
       if (mode !== "menu") return;
       const rect = canvas.getBoundingClientRect();
       const y = (event.clientY - rect.top) * HEIGHT / rect.height;
-      for (let index = 0; index < 4; index++) {
+      for (let index = 0; index < 5; index++) {
         if (Math.abs(y - (150 + index * 40)) <= 20) selected = index;
       }
     });
@@ -777,7 +811,7 @@
       const x = (event.clientX - rect.left) * WIDTH / rect.width;
       const y = (event.clientY - rect.top) * HEIGHT / rect.height;
       if (mode === "menu") {
-        for (let index = 0; index < 4; index++) {
+        for (let index = 0; index < 5; index++) {
           if (Math.abs(y - (150 + index * 40)) <= 20) {
             selected = index;
             adjustSetting(index, x >= WIDTH / 2 ? 1 : -1);
@@ -788,15 +822,33 @@
     });
 
     function touchDirection(code) {
-      if (mode === "game" && !paused && !gameOver) {
+      if (mode === "menu") {
+        if (code === "ArrowUp") selected = (selected - 1 + 5) % 5;
+        else if (code === "ArrowDown") selected = (selected + 1) % 5;
+        else if (code === "ArrowLeft") adjustSetting(selected, -1);
+        else if (code === "ArrowRight") adjustSetting(selected, 1);
+      } else if (mode === "game" && !paused && !gameOver) {
         direction = directionFromKey(code, adminSettings.reverse_controls);
       }
     }
-    document.getElementById("touchUp").addEventListener("pointerdown", () => touchDirection("ArrowUp"));
-    document.getElementById("touchLeft").addEventListener("pointerdown", () => touchDirection("ArrowLeft"));
-    document.getElementById("touchDown").addEventListener("pointerdown", () => touchDirection("ArrowDown"));
-    document.getElementById("touchRight").addEventListener("pointerdown", () => touchDirection("ArrowRight"));
+    [
+      ["touchUp", "ArrowUp"],
+      ["touchLeft", "ArrowLeft"],
+      ["touchDown", "ArrowDown"],
+      ["touchRight", "ArrowRight"]
+    ].forEach(([id, code]) => {
+      const button = document.getElementById(id);
+      button.addEventListener("pointerdown", event => {
+        event.preventDefault();
+        button.classList.add("active");
+        touchDirection(code);
+      });
+      button.addEventListener("pointerup", () => button.classList.remove("active"));
+      button.addEventListener("pointercancel", () => button.classList.remove("active"));
+      button.addEventListener("pointerleave", () => button.classList.remove("active"));
+    });
 
+    applyControlMode();
     requestAnimationFrame(gameLoop);
   </script>
 </body>
