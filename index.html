@@ -84,15 +84,28 @@
     }
     #touchControls {
       display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 8px;
+    }
+    #touchDirections {
+      display: grid;
       grid-template-columns: repeat(3, 48px);
       grid-template-rows: repeat(2, 48px);
-      justify-content: center;
       gap: 4px;
-      margin-top: 8px;
+    }
+    #touchActions {
+      display: grid;
+      gap: 6px;
     }
     #touchControls button {
       font-size: 20px;
       background: #34344a;
+      min-width: 48px;
+      min-height: 48px;
+      padding: 6px 10px;
+      touch-action: manipulation;
     }
     #touchControls button:active,
     #touchControls button.active {
@@ -103,7 +116,7 @@
     #touchLeft { grid-column: 1; grid-row: 2; }
     #touchDown { grid-column: 2; grid-row: 2; }
     #touchRight { grid-column: 3; grid-row: 2; }
-    #touchControls.phone-mode { display: grid; }
+    #touchControls.phone-mode { display: flex; }
     #touchControls.computer-mode { display: none; }
     @media (pointer: coarse) {
       #touchControls:not(.computer-mode):not(.phone-mode) { display: grid; }
@@ -121,11 +134,19 @@
       </div>
     </div>
   </div>
-  <div id="touchControls" aria-label="Touch controls">
-    <button id="touchUp">▲</button>
-    <button id="touchLeft">◀</button>
-    <button id="touchDown">▼</button>
-    <button id="touchRight">▶</button>
+  <div id="touchControls" aria-label="Phone controls">
+    <div id="touchDirections" aria-label="Direction controls">
+      <button id="touchUp" aria-label="Move up">▲</button>
+      <button id="touchLeft" aria-label="Move left">◀</button>
+      <button id="touchDown" aria-label="Move down">▼</button>
+      <button id="touchRight" aria-label="Move right">▶</button>
+    </div>
+    <div id="touchActions">
+      <button id="touchStart">開始遊戲</button>
+      <button id="touchPause" hidden>暫停</button>
+      <button id="touchMenu" hidden>回主選單</button>
+      <button id="touchRestart" hidden>回設定</button>
+    </div>
   </div>
 
   <script>
@@ -218,6 +239,17 @@
       controls.classList.add(`${settings.control_mode}-mode`);
     }
 
+    function updatePhoneActions() {
+      document.getElementById("touchStart").hidden = mode !== "menu";
+      document.getElementById("touchPause").hidden =
+        mode !== "game" || gameOver;
+      document.getElementById("touchPause").textContent =
+        paused ? "繼續" : "暫停";
+      document.getElementById("touchMenu").hidden = mode !== "game";
+      document.getElementById("touchRestart").hidden =
+        mode !== "game" || !gameOver;
+    }
+
     function loadHighScore() {
       try {
         const value = Number(localStorage.getItem("snake_high_score"));
@@ -305,6 +337,22 @@
         goldenTimeLeft = goldenFood ? 10000 : 0;
       }
       mode = "game";
+      updatePhoneActions();
+    }
+
+    function togglePause() {
+      paused = !paused;
+      if (!paused) {
+        spawnStartedAt = performance.now();
+        hasEatenFood = false;
+      }
+      updatePhoneActions();
+    }
+
+    function returnToMenu() {
+      mode = "menu";
+      paused = false;
+      updatePhoneActions();
     }
 
     function directionFromKey(code, reverse = false) {
@@ -469,6 +517,11 @@
       adminOverlay.style.display = "none";
     });
 
+    document.getElementById("touchStart").addEventListener("click", resetGame);
+    document.getElementById("touchPause").addEventListener("click", togglePause);
+    document.getElementById("touchMenu").addEventListener("click", returnToMenu);
+    document.getElementById("touchRestart").addEventListener("click", returnToMenu);
+
     function updateGame(delta) {
       if (paused || gameOver) return;
       const protection = protectionRemaining(performance.now()) > 0;
@@ -497,6 +550,7 @@
         !protection
       ) {
         gameOver = true;
+        updatePhoneActions();
         if (score > highScore) {
           highScore = score;
           saveHighScore(highScore);
@@ -769,25 +823,20 @@
       }
 
       if (event.code === "KeyQ") {
-        mode = "menu";
+        returnToMenu();
         event.preventDefault();
         return;
       }
       if (gameOver) {
-        if (event.code === "KeyR") mode = "menu";
-        if (event.code === "Escape") mode = "menu";
+        if (event.code === "KeyR" || event.code === "Escape") returnToMenu();
         event.preventDefault();
         return;
       }
       if (event.code === "KeyP") {
-        paused = !paused;
-        if (!paused) {
-          spawnStartedAt = performance.now();
-          hasEatenFood = false;
-        }
+        togglePause();
         event.preventDefault();
       } else if (event.code === "Escape") {
-        mode = "menu";
+        returnToMenu();
         event.preventDefault();
       } else if (!paused) {
         direction = directionFromKey(
@@ -849,6 +898,7 @@
     });
 
     applyControlMode();
+    updatePhoneActions();
     requestAnimationFrame(gameLoop);
   </script>
 </body>
